@@ -342,11 +342,19 @@ h2 {
 </div>
 
   <div class="tabs">
+    <button class="tab" onclick="cambiaPeriodo('settimana',this)">Ultimi 7 giorni</button>
+    <button class="tab" onclick="cambiaPeriodo('trenta',this)">Ultimi 30 giorni</button>
+    <button class="tab" onclick="cambiaPeriodo('personalizzato',this)">Periodo personalizzato</button>
     <button class="tab active" onclick="cambiaPeriodo('oggi',this)">Oggi</button>
     <button class="tab" onclick="cambiaPeriodo('mese',this)">Mese</button>
     <button class="tab" onclick="cambiaPeriodo('anno',this)">Anno</button>
   </div>
 
+  <div id="intervalloPersonalizzato" hidden style="margin-bottom:15px;">
+    <label for="periodoDa">Dal</label><input type="date" id="periodoDa" onchange="aggiorna()">
+    <label for="periodoA">Al</label><input type="date" id="periodoA" onchange="aggiorna()">
+    <p id="erroreIntervallo" role="status" hidden>Intervallo non valido.</p>
+  </div>
   <div class="riepilogo">
     <div>
       <small>Entrate</small>
@@ -361,6 +369,11 @@ h2 {
       <strong id="periodoSaldo">€ 0,00</strong>
     </div>
   </div>
+</div>
+<div class="card" id="riepilogoCategorie">
+  <h2>Totali per categoria</h2>
+  <h3 class="uscite">Uscite</h3><div id="categorieUsciteTotali"></div>
+  <h3 class="entrate">Entrate</h3><div id="categorieEntrateTotali"></div>
 </div>
 <div class="card">
   <h2>Backup dati</h2>
@@ -405,6 +418,7 @@ let periodoCorrente = "oggi";
         localStorage.setItem("contiFaciliMovimenti", JSON.stringify(movimenti));
         salvaCategoriePersonalizzate();
         
+        aggiorna();
         alert("Backup ripristinato correttamente");
         } catch (e) {
         alert("Errore ripristino: " + e.message);
@@ -523,9 +537,22 @@ function elimina(id) {
   aggiorna();
 }
 
+function giornoLocale(d) {
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
+}
 function stessoPeriodo(dataISO, periodo) {
   const d = new Date(dataISO);
   const oggi = new Date();
+  if (!Number.isFinite(d.getTime())) return false;
+  if (periodo === "settimana" || periodo === "trenta") {
+    const inizio = new Date(oggi.getFullYear(), oggi.getMonth(), oggi.getDate() - (periodo === "settimana" ? 6 : 29));
+    return giornoLocale(d) >= giornoLocale(inizio) && giornoLocale(d) <= giornoLocale(oggi);
+  }
+  if (periodo === "personalizzato") {
+    const da = document.getElementById("periodoDa").value;
+    const a = document.getElementById("periodoA").value;
+    return !!da && !!a && da <= a && giornoLocale(d) >= da && giornoLocale(d) <= a;
+  }
 
   if (periodo === "oggi") {
     return d.getDate() === oggi.getDate() &&
@@ -543,6 +570,11 @@ function stessoPeriodo(dataISO, periodo) {
 
 function cambiaPeriodo(periodo, bottone) {
   periodoCorrente = periodo;
+  if (periodo === "personalizzato") {
+    const da = document.getElementById("periodoDa"), a = document.getElementById("periodoA");
+    if (!da.value) da.value = giornoLocale(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    if (!a.value) a.value = giornoLocale(new Date());
+  }
 
   document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
   bottone.classList.add("active");
@@ -574,7 +606,46 @@ function aggiornaRiepilogo() {
   document.getElementById("periodoSaldo").textContent = euro(entrate - uscite);
 }
 
-function aggiorna() {document.getElementById("navigazioneMese").hidden =
+function aggiornaCategorie(filtrati) {
+  for (const [tipo, id] of [["uscita","categorieUsciteTotali"],["entrata","categorieEntrateTotali"]]) {
+    const contenitore = document.getElementById(id);
+    const aperti = new Set(Array.from(contenitore.querySelectorAll("details[open]")).map(d=>d.dataset.categoria));
+    const gruppi = new Map();
+    for (const m of filtrati) {
+      if (m.tipo !== tipo || !Number.isFinite(Number(m.importo))) continue;
+      const nome = String(m.categoria || "Altro");
+      if (!gruppi.has(nome)) gruppi.set(nome,{cent:0,movimenti:[]});
+      const g = gruppi.get(nome);
+      g.cent += Math.round(Number(m.importo)*100);
+      g.movimenti.push(m);
+    }
+    contenitore.replaceChildren();
+    if (!gruppi.size) {
+      const vuoto = document.createElement("div"); vuoto.className="empty"; vuoto.textContent="Nessun movimento in questo periodo."; contenitore.append(vuoto);
+    }
+    for (const [nome,g] of [...gruppi].sort((a,b)=>b[1].cent-a[1].cent || a[0].localeCompare(b[0]))) {
+      const dettaglio=document.createElement("details"); dettaglio.dataset.categoria=nome; dettaglio.open=aperti.has(nome);
+      const titolo=document.createElement("summary"); titolo.style.cssText="padding:13px 0;cursor:pointer;border-bottom:1px solid #edf0f4;";
+      const categoria=document.createElement("span"); categoria.className="categoria"; categoria.textContent=nome;
+      const totale=document.createElement("strong"); totale.className=tipo==="entrata"?"entrate":"uscite"; totale.style.cssText="float:right;margin-left:8px;"; totale.textContent=euro(g.cent/100);
+      titolo.append(categoria,totale); dettaglio.append(titolo);
+      for (const m of g.movimenti) {
+        const riga=document.createElement("div"); riga.className="movimento";
+        const info=document.createElement("div"); info.className="info"; info.setAttribute("data-i18n-skip","");
+        const data=document.createElement("div"); data.className="data"; data.textContent=new Date(m.data).toLocaleString(document.documentElement.lang||"it",{dateStyle:"short",timeStyle:"short"}); info.append(data);
+        if (m.nota) { const nota=document.createElement("div"); nota.className="nota"; nota.textContent=m.nota; info.append(nota); }
+        const valore=document.createElement("strong"); valore.className=tipo==="entrata"?"entrate":"uscite"; valore.textContent=euro(Number(m.importo));
+        riga.append(info,valore); dettaglio.append(riga);
+      }
+      contenitore.append(dettaglio);
+    }
+  }
+}
+function aggiorna() {
+  document.getElementById("intervalloPersonalizzato").hidden=periodoCorrente!=="personalizzato";
+  const da=document.getElementById("periodoDa").value, a=document.getElementById("periodoA").value;
+  document.getElementById("erroreIntervallo").hidden=periodoCorrente!=="personalizzato" || (!!da && !!a && da<=a);
+  document.getElementById("navigazioneMese").hidden =
     periodoCorrente !== "mese";
 
   document.getElementById("meseVisualizzato").textContent =
@@ -631,6 +702,7 @@ function aggiorna() {document.getElementById("navigazioneMese").hidden =
   }
 
   aggiornaRiepilogo();
+  aggiornaCategorie(visibili);
 }
 
 aggiorna();
@@ -693,6 +765,6 @@ aggiorna();
   });
 })();
 </script>
-<script src="i18n.js?v=2"></script>
+<script src="i18n.js?v=3"></script>
 </body>
 </html>
