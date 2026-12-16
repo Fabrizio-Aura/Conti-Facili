@@ -322,6 +322,9 @@ h2 {
   <input id="nuovaCategoria" type="text" placeholder="Scrivi una nuova categoria" style="display:none;">
   <button type="button" id="eliminaCategoriaBtn" style="display:none;">Elimina categoria</button>
 
+  <label for="metodoPagamento">Metodo di pagamento (facoltativo)</label>
+  <select id="metodoPagamento"></select>
+  <input id="nuovoMetodoPagamento" type="text" placeholder="Scrivi un nuovo metodo di pagamento" style="display:none;">
   <label>Nota (facoltativa)</label>
   <input id="nota" type="text" placeholder="Es. benzina, pranzo, cliente...">
 
@@ -376,6 +379,11 @@ h2 {
   <h3 class="entrate">Entrate</h3><div id="categorieEntrateTotali"></div>
 </div>
 <div class="card">
+  <h2>Totali per metodo di pagamento</h2>
+  <h3 class="uscite">Uscite</h3><div id="metodiUsciteTotali"></div>
+  <h3 class="entrate">Entrate</h3><div id="metodiEntrateTotali"></div>
+</div>
+<div class="card">
   <h2>Backup dati</h2>
   <button type="button" onclick="esportaBackup()">Salva backup</button>
   <button type="button" onclick="document.getElementById('fileBackup').click()">Ripristina backup</button>
@@ -394,10 +402,27 @@ let tipoCorrente = "entrata";
 let periodoCorrente = "oggi";
  let meseSelezionato = new Date(new Date().getFullYear(), new Date().getMonth(), 1); 
   let categoriePersonalizzate = JSON.parse(localStorage.getItem("contiFaciliCategorie") || "[]");
+  function normalizzaCategorie(valore, precedenti) {
+    const lista = v => Array.isArray(v) ? [...new Set(v.filter(x => typeof x === "string" && x.trim()))] : [];
+    return {
+      entrata: lista(valore?.entrata ?? precedenti),
+      uscita: lista(valore?.uscita ?? precedenti)
+    };
+  }
+  let categoriePerTipo = normalizzaCategorie(JSON.parse(localStorage.getItem("contiFaciliCategoriePerTipo") || "null"), categoriePersonalizzate);
+  let metodiPersonalizzati = JSON.parse(localStorage.getItem("contiFaciliMetodiPagamento") || "[]");
+  if (!Array.isArray(metodiPersonalizzati)) metodiPersonalizzati = [];
+  const metodiBase = ["Contanti", "Carta", "Bonifico", "Criptovalute"];
+  const AGGIUNGI = "__aggiungi__";
+  function salvaMetodi() {
+    localStorage.setItem("contiFaciliMetodiPagamento", JSON.stringify(metodiPersonalizzati));
+  }
   function esportaBackup() {
     const backup = {
       movimenti: movimenti,
-      categoriePersonalizzate: categoriePersonalizzate
+      categoriePersonalizzate: categoriePersonalizzate,
+      categoriePerTipo: categoriePerTipo,
+      metodiPersonalizzati: metodiPersonalizzati
         };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -416,7 +441,10 @@ let periodoCorrente = "oggi";
         movimenti = backup.movimenti;
         categoriePersonalizzate = Array.isArray(backup.categoriePersonalizzate) ? backup.categoriePersonalizzate : [];
         localStorage.setItem("contiFaciliMovimenti", JSON.stringify(movimenti));
+        categoriePerTipo = normalizzaCategorie(backup.categoriePerTipo, categoriePersonalizzate);
+        metodiPersonalizzati = Array.isArray(backup.metodiPersonalizzati) ? backup.metodiPersonalizzati.filter(m => typeof m === "string") : [];
         salvaCategoriePersonalizzate();
+        salvaMetodi();
         
         aggiorna();
         alert("Backup ripristinato correttamente");
@@ -452,11 +480,12 @@ const categorieUscita = [
   
   function salvaCategoriePersonalizzate() {
     localStorage.setItem("contiFaciliCategorie", JSON.stringify(categoriePersonalizzate));
+    localStorage.setItem("contiFaciliCategoriePerTipo", JSON.stringify(categoriePerTipo));
     }
   function eliminaCategoriaPersonalizzata(nome) {
-    categoriePersonalizzate = categoriePersonalizzate.filter(c => c !== nome);
+    categoriePerTipo[tipoCorrente] = categoriePerTipo[tipoCorrente].filter(c => c !== nome);
     salvaCategoriePersonalizzate();
-    apriForm(tipoCorrente);
+    aggiornaMenuCategorie();
     }
 
 function euro(n) {
@@ -466,6 +495,48 @@ function euro(n) {
   }).format(n);
 }
 
+function opzione(select, valore, testo, personalizzata = false) {
+  const o = document.createElement("option");
+  o.value = valore;
+  o.textContent = testo;
+  if (personalizzata) o.setAttribute("data-i18n-skip", "");
+  select.append(o);
+  return o;
+}
+function aggiornaMenuCategorie() {
+  const select = document.getElementById("categoria");
+  const campo = document.getElementById("nuovaCategoria");
+  const eliminaBtn = document.getElementById("eliminaCategoriaBtn");
+  const base = tipoCorrente === "entrata" ? categorieEntrata : categorieUscita;
+  const personalizzate = categoriePerTipo[tipoCorrente];
+  select.replaceChildren();
+  const placeholder = opzione(select, "", "Scegli categoria");
+  placeholder.selected = true;
+  placeholder.disabled = true;
+  for (const c of base) opzione(select, c, c);
+  for (const c of personalizzate) if (!base.includes(c) && c !== AGGIUNGI) opzione(select, c, c, true);
+  opzione(select, AGGIUNGI, "+ Aggiungi categoria");
+  campo.value = "";
+  campo.style.display = "none";
+  eliminaBtn.style.display = "none";
+  select.onchange = () => {
+    campo.style.display = [AGGIUNGI, "Altro"].includes(select.value) ? "block" : "none";
+    eliminaBtn.style.display = personalizzate.includes(select.value) && !base.includes(select.value) ? "block" : "none";
+  };
+  eliminaBtn.onclick = () => eliminaCategoriaPersonalizzata(select.value);
+}
+function aggiornaMenuMetodi() {
+  const select = document.getElementById("metodoPagamento");
+  const campo = document.getElementById("nuovoMetodoPagamento");
+  select.replaceChildren();
+  opzione(select, "", "Non specificato");
+  for (const m of metodiBase) opzione(select, m, m);
+  for (const m of [...new Set(metodiPersonalizzati)]) if (!metodiBase.includes(m) && m !== AGGIUNGI) opzione(select, m, m, true);
+  opzione(select, AGGIUNGI, "+ Aggiungi metodo di pagamento");
+  campo.value = "";
+  campo.style.display = "none";
+  select.onchange = () => { campo.style.display = select.value === AGGIUNGI ? "block" : "none"; };
+}
 function apriForm(tipo) {
   tipoCorrente = tipo;
   const form = document.getElementById("formMovimento");
@@ -474,20 +545,8 @@ function apriForm(tipo) {
   document.getElementById("titoloForm").textContent =
     tipo === "entrata" ? "Nuova entrata" : "Nuova uscita";
 
-  const categorie = tipo === "entrata" ? categorieEntrata : categorieUscita;
-  
-
-  select.innerHTML = [...categorie, ...categoriePersonalizzate].map(c => `<option>${c}</option>`).join("");
-  select.insertAdjacentHTML("afterbegin", '<option value="" selected disabled>Scegli categoria</option>');
-select.onchange = () => {
-  document.getElementById("nuovaCategoria").style.display = select.value === "Altro" ? "block" : "none";
-  const eliminaBtn = document.getElementById("eliminaCategoriaBtn");
-  eliminaBtn.style.display = categoriePersonalizzate.includes(select.value) ? "block" : "none";
-  
-  eliminaBtn.onclick = () => eliminaCategoriaPersonalizzata(select.value);
-  };
-  
-  document.getElementById("nuovaCategoria").value = "";
+  aggiornaMenuCategorie();
+  aggiornaMenuMetodi();
   document.getElementById("importo").value = "";
   document.getElementById("nota").value = "";
 
@@ -501,16 +560,28 @@ function chiudiForm() {
 
 function salva() {
   const importo = parseFloat(document.getElementById("importo").value);
-  let categoria = document.getElementById("categoria").value === "Altro" && document.getElementById("nuovaCategoria").value.trim() ? document.getElementById("nuovaCategoria").value.trim() : document.getElementById("categoria").value;
+  const sceltaCategoria = document.getElementById("categoria").value;
+  const nuovaCategoria = document.getElementById("nuovaCategoria").value.trim();
+  const categoria = sceltaCategoria === AGGIUNGI ? nuovaCategoria : sceltaCategoria === "Altro" && nuovaCategoria ? nuovaCategoria : sceltaCategoria;
+  const sceltaMetodo = document.getElementById("metodoPagamento").value;
+  const metodoPagamento = sceltaMetodo === AGGIUNGI ? document.getElementById("nuovoMetodoPagamento").value.trim() : sceltaMetodo;
   const nota = document.getElementById("nota").value.trim();
 
   if (!importo || importo <= 0) {
     alert("Inserisci un importo valido.");
     return;
   }
-  if (!categoria) { alert("Scegli una categoria."); return; }
-  
-  if (document.getElementById("categoria").value === "Altro" && categoria !== "Altro" && !categoriePersonalizzate.includes(categoria)) { categoriePersonalizzate.push(categoria);  salvaCategoriePersonalizzate(); }
+  if (!categoria || categoria === AGGIUNGI) { alert("Scegli una categoria."); return; }
+  if (sceltaMetodo === AGGIUNGI && (!metodoPagamento || metodoPagamento === AGGIUNGI)) { alert("Scrivi un nuovo metodo di pagamento"); return; }
+  const base = tipoCorrente === "entrata" ? categorieEntrata : categorieUscita;
+  if (!base.includes(categoria) && !categoriePerTipo[tipoCorrente].includes(categoria)) {
+    categoriePerTipo[tipoCorrente].push(categoria);
+    salvaCategoriePersonalizzate();
+  }
+  if (metodoPagamento && !metodiBase.includes(metodoPagamento) && !metodiPersonalizzati.includes(metodoPagamento)) {
+    metodiPersonalizzati.push(metodoPagamento);
+    salvaMetodi();
+  }
   
 
   movimenti.unshift({
@@ -518,6 +589,7 @@ function salva() {
     tipo: tipoCorrente,
     importo,
     categoria,
+    metodoPagamento,
     nota,
     data: new Date().toISOString()
   });
@@ -606,14 +678,15 @@ function aggiornaRiepilogo() {
   document.getElementById("periodoSaldo").textContent = euro(entrate - uscite);
 }
 
-function aggiornaCategorie(filtrati) {
-  for (const [tipo, id] of [["uscita","categorieUsciteTotali"],["entrata","categorieEntrateTotali"]]) {
+function aggiornaCategorie(filtrati, perMetodo = false) {
+  const ids = perMetodo ? [["uscita","metodiUsciteTotali"],["entrata","metodiEntrateTotali"]] : [["uscita","categorieUsciteTotali"],["entrata","categorieEntrateTotali"]];
+  for (const [tipo, id] of ids) {
     const contenitore = document.getElementById(id);
     const aperti = new Set(Array.from(contenitore.querySelectorAll("details[open]")).map(d=>d.dataset.categoria));
     const gruppi = new Map();
     for (const m of filtrati) {
       if (m.tipo !== tipo || !Number.isFinite(Number(m.importo))) continue;
-      const nome = String(m.categoria || "Altro");
+      const nome = String(perMetodo ? m.metodoPagamento || "Non specificato" : m.categoria || "Altro");
       if (!gruppi.has(nome)) gruppi.set(nome,{cent:0,movimenti:[]});
       const g = gruppi.get(nome);
       g.cent += Math.round(Number(m.importo)*100);
@@ -627,6 +700,8 @@ function aggiornaCategorie(filtrati) {
       const dettaglio=document.createElement("details"); dettaglio.dataset.categoria=nome; dettaglio.open=aperti.has(nome);
       const titolo=document.createElement("summary"); titolo.style.cssText="padding:13px 0;cursor:pointer;border-bottom:1px solid #edf0f4;";
       const categoria=document.createElement("span"); categoria.className="categoria"; categoria.textContent=nome;
+      if (perMetodo) { if (!metodiBase.includes(nome) && nome !== "Non specificato") categoria.setAttribute("data-i18n-skip",""); }
+      else if (!(tipo === "entrata" ? categorieEntrata : categorieUscita).includes(nome)) categoria.setAttribute("data-i18n-skip","");
       const totale=document.createElement("strong"); totale.className=tipo==="entrata"?"entrate":"uscite"; totale.style.cssText="float:right;margin-left:8px;"; totale.textContent=euro(g.cent/100);
       titolo.append(categoria,totale); dettaglio.append(titolo);
       for (const m of g.movimenti) {
@@ -673,36 +748,30 @@ function aggiorna() {
   if (!visibili.length) {
     lista.innerHTML = '<div class="empty">Nessun movimento in questo periodo.</div>';
   } else {
-    lista.innerHTML = visibili.map(m => {
-      const d = new Date(m.data);
-      const data = d.toLocaleString("it-IT", {
-        day:"2-digit",
-        month:"2-digit",
-        year:"numeric",
-        hour:"2-digit",
-        minute:"2-digit"
-      });
-
-      return `
-        <div class="movimento">
-          <div class="info">
-            <div class="categoria">${m.categoria}</div>
-            ${m.nota ? `<div class="nota">${m.nota}</div>` : ""}
-            <div class="data">${data}</div>
-          </div>
-
-          <div>
-            <div class="valore ${m.tipo === "entrata" ? "entrate" : "uscite"}">
-              ${m.tipo === "entrata" ? "+" : "−"} ${euro(m.importo)}
-            </div>
-            <span class="delete" onclick="elimina(${m.id})">Elimina</span>
-          </div>
-        </div>`;
-    }).join("");
+    lista.replaceChildren();
+    for (const m of visibili) {
+      const riga = document.createElement("div"); riga.className = "movimento";
+      const info = document.createElement("div"); info.className = "info";
+      const cat = document.createElement("div"); cat.className = "categoria"; cat.textContent = m.categoria || "Altro";
+      if (!(m.tipo === "entrata" ? categorieEntrata : categorieUscita).includes(m.categoria)) cat.setAttribute("data-i18n-skip","");
+      info.append(cat);
+      if (m.metodoPagamento) {
+        const metodo = document.createElement("div"); metodo.className = "nota"; metodo.textContent = m.metodoPagamento;
+        if (!metodiBase.includes(m.metodoPagamento)) metodo.setAttribute("data-i18n-skip","");
+        info.append(metodo);
+      }
+      if (m.nota) { const nota = document.createElement("div"); nota.className = "nota"; nota.textContent = m.nota; nota.setAttribute("data-i18n-skip",""); info.append(nota); }
+      const data = document.createElement("div"); data.className = "data"; data.textContent = new Date(m.data).toLocaleString(document.documentElement.lang || "it",{dateStyle:"short",timeStyle:"short"}); info.append(data);
+      const destra = document.createElement("div");
+      const valore = document.createElement("div"); valore.className = "valore " + (m.tipo === "entrata" ? "entrate" : "uscite"); valore.textContent = (m.tipo === "entrata" ? "+ " : "− ") + euro(m.importo);
+      const cancella = document.createElement("span"); cancella.className = "delete"; cancella.textContent = "Elimina"; cancella.onclick = () => elimina(m.id);
+      destra.append(valore,cancella); riga.append(info,destra); lista.append(riga);
+    }
   }
 
   aggiornaRiepilogo();
   aggiornaCategorie(visibili);
+  aggiornaCategorie(visibili, true);
 }
 
 aggiorna();
@@ -765,6 +834,6 @@ aggiorna();
   });
 })();
 </script>
-<script src="i18n.js?v=3"></script>
+<script src="i18n.js?v=4"></script>
 </body>
 </html>
